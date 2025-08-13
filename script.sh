@@ -87,9 +87,34 @@ f_delete_message() {
 
 f_extract_url() {
     local raw_email="$1"
-    echo "${raw_email}" \
-        | grep -oP 'https?://[^\s<>"'\'']+' \
-        | head -n 1
+    
+    # 1. Объединяем все строки, удаляя переносы и знаки = (Quoted-Printable)
+    local normalized=$(echo "$raw_email" | tr -d '\r' | sed ':a;N;s/=\n//;ba')
+    
+    # 2. Извлекаем URL с явным указанием .deb в пути
+    local url=$(echo "$normalized" | grep -oP 'https?://[^\s<>"]+\.deb(\?[^\s<>"]*)?' | head -n1)
+    
+    # 3. Если не нашли, пытаемся найти URL, который заканчивается на .deb с возможным разрывом
+    if [[ -z "$url" ]]; then
+        url=$(echo "$normalized" | grep -oP 'https?://[^\s<>"]+(?==\.deb)' | head -n1)
+        [[ -n "$url" ]] && url="${url}.deb"
+    fi
+    
+    # 4. Если URL все еще не найден, используем расширенный поиск
+    if [[ -z "$url" ]]; then
+        url=$(echo "$normalized" | grep -oP 'https?://[^\s<>"]+/[^\s<>"/]+\.deb' | head -n1)
+    fi
+    
+    # 5. Удаляем возможные мусорные символы в конце
+    url=$(echo "$url" | sed 's/[^a-zA-Z0-9\/:.-]$//')
+    
+    # 6. Проверяем, что URL действительно содержит .deb
+    if [[ "$url" =~ \.deb($|[^a-zA-Z0-9]) ]]; then
+        echo "$url"
+        return 0
+    else
+        return 1
+    fi
 }
 
 f_check_deb_url() {
@@ -99,9 +124,9 @@ f_check_deb_url() {
 
 f_download_deb() {
     local url="$1"
-    local deb_file="$(mktemp --suffix=".deb")"
+    local deb_file=$(basename "$url")
     
-    wget -q "$url" -O "$deb_file"
+    wget -q "$url"
     echo "$deb_file"
 }
 
