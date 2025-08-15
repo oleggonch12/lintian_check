@@ -132,7 +132,7 @@ f_download_deb() {
 
 f_check_lintian() {
     local deb_package="$1"
-    bash /usr/bin/check_deb_install_sigma.sh --terminal "$deb_package" > "$TEMP_LOG" 2>&1
+    bash /usr/bin/check_deb_install_sigma.sh --terminal "$deb_package"
 }
 
 f_get_sender() {
