@@ -6,9 +6,9 @@ readonly IMAP_SERVER="imap.mail.ru"
 readonly IMAP_PORT="993"
 readonly SMTP_SERVER="smtp.mail.ru"
 readonly SMTP_PORT="465"
-readonly IMAP_LOGIN
-readonly SMTP_LOGIN
-readonly PASSWORD
+readonly IMAP_LOGIN="lintian_sbrf@mail.ru"
+readonly SMTP_LOGIN="lintian_sbrf@mail.ru"
+readonly PASSWORD="HS69zblWhtzhjDOtfMKR"
 readonly EMAIL="lintian_sbrf@mail.ru"
 readonly TEMP_LOG="/tmp/distr_check.log"
 
@@ -43,12 +43,12 @@ f_get_unseen() {
             echo "A003 SEARCH UNSEEN"
             echo "A004 LOGOUT"
         } \
-            | openssl \
+            | timeout 30 openssl \
                 s_client \
                 -connect "${IMAP_SERVER}:${IMAP_PORT}" \
                 -crlf \
                 -quiet 2>/dev/null \
-            | awk '/\* SEARCH/ {sub(/\r/, "", $3); print $3}'
+            | awk '/\* SEARCH/ {for(i=3;i<=NF;i++) sub(/\r/, "", $i); for(i=3;i<=NF;i++) print $i}'
     )"
 }
 
@@ -61,7 +61,7 @@ f_get_raw_email() {
         echo "A003 FETCH \"${msg_id}\" BODY.PEEK[]"
         echo "A004 LOGOUT"
     } \
-        | openssl \
+        | timeout 30 openssl \
             s_client \
             -connect "${IMAP_SERVER}:${IMAP_PORT}" \
             -crlf \
@@ -78,7 +78,7 @@ f_delete_message() {
         echo "A004 EXPUNGE"
         echo "A005 LOGOUT"
     } \
-        | openssl \
+        | timeout 30 openssl \
             s_client \
             -connect "${IMAP_SERVER}:${IMAP_PORT}" \
             -crlf \
@@ -126,8 +126,8 @@ f_download_deb() {
     local url="$1"
     local deb_file=$(basename "$url")
     
-    wget -q "$url"
-    echo "$deb_file"
+    wget -q "$url" -O "/tmp/$deb_file"
+    echo "/tmp/$deb_file"
 }
 
 f_check_lintian() {
@@ -143,48 +143,47 @@ f_get_sender() {
         | grep -A1 '^From:' \
         | sed ':a;N;s/\n =/= /;ba' \
         | grep -oP '<[^>]+>' \
-        | tr -d '<>'
+        | tr -d '<>' \
+        | head -n1
 }
 
 f_get_subject() {
     local msg_id="$1"
     local raw_email="$2"
 
-    echo "${raw_email}" | grep -oP 'Subject: \K.*'
+    echo "${raw_email}" | grep -oP 'Subject: \K.*' | head -n1
 }
 
 f_send_email() {
-    local to="$1"
+    local recipient="$1"
     local subject="$2"
     local body="$3"
-    local auth_token=$(echo -ne "\0${SMTP_LOGIN}\0${PASSWORD}" | base64 -w0)
-    local message
 
-    # Формируем корректное письмо с правильными заголовками
-    message=$(cat <<EOF
-From: ${EMAIL}
-To: ${to}
-Subject: ${subject}
-Content-Type: text/plain; charset=UTF-8
-
-${body}
-.
-EOF
-    )
-
-    # Отправка через openssl с таймаутом
-    timeout 30 openssl s_client \
-        -connect "${SMTP_SERVER}:${SMTP_PORT}" \
-        -crlf \
-        -ign_eof <<EOF
-EHLO $(hostname)
-AUTH PLAIN ${auth_token}
-MAIL FROM:<${EMAIL}>
-RCPT TO:<${to}>
-DATA
-${message}
-QUIT
-EOF
+    (
+        echo "EHLO $(hostname)"
+        sleep 1
+        echo "AUTH LOGIN"
+        sleep 1
+        echo "$(echo -n "$SMTP_LOGIN" | base64)"
+        sleep 1
+        echo "$(echo -n "$PASSWORD" | base64)"
+        sleep 1
+        echo "MAIL FROM: <$EMAIL>"
+        sleep 1
+        echo "RCPT TO: <$recipient>"
+        sleep 1
+        echo "DATA"
+        sleep 1
+        echo "From: <$EMAIL>"
+        echo "To: <$recipient>"
+        echo "Subject: $subject"
+        echo "Content-Type: text/plain; charset=\"utf-8\""
+        echo ""
+        echo "$body"
+        echo "."
+        sleep 1
+        echo "QUIT"
+    ) | timeout 30 openssl s_client -connect ${SMTP_SERVER}:${SMTP_PORT} -crlf -quiet -ign_eof
 }
 
 f_process_email() {
@@ -244,7 +243,7 @@ f_process_email() {
     echo "Subject: ${subject}${endl}"
 
     local report
-    report="$(cat "$TEMP_LOG")"
+    report="$(cat "$TEMP_LOG" 2>/dev/null || echo "No report found")"
     echo "Report:${endl}${report}${endl}"
 
     f_send_email "${sender}" "Re: ${subject}" "$report"
@@ -261,8 +260,10 @@ main() {
     fi
 
     for msg_id in $UNSEEN_IDS; do
+        echo "Processing message ID: $msg_id"
         f_process_email "${msg_id}"
     done
 }
 
 main "$@"
+
